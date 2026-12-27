@@ -59,14 +59,47 @@ def prepare(raw, out, pagerank=None, pageviews=None):
         with (out/f'{field}_lex.pkl').open('wb') as f: pickle.dump(lex,f,protocol=4)
         print(field, len(lex), 'terms',flush=True)
     np.save(out/'norms.npy',np.sqrt(norm2).astype(np.float32)); np.save(out/'lengths.npy',lengths)
-    pr = np.zeros(n,dtype=np.float64); pv = np.zeros(n,dtype=np.uint64)
+    finish_signals(raw, out, pagerank, pageviews)
+
+def load_ready(raw, out):
+    raw, out = Path(raw), Path(out)
+    manifest = json.loads((raw/'manifest.json').read_text())
+    ids = np.load(out/'ids.npy', mmap_mode='r')
+    lengths = np.load(out/'lengths.npy', mmap_mode='r')
+    n = manifest['documents']
+    assert ids.shape == lengths.shape == (n,)
+    assert ids.dtype == np.uint32
+    assert np.load(out/'norms.npy', mmap_mode='r').shape == (n,)
+    assert np.load(out/'title_offsets.npy', mmap_mode='r').shape == (n+1,)
+    assert (out/'titles.bin').is_file()
+    for field, stems in manifest['fields'].items():
+        assert (out/f'{field}_lex.pkl').is_file()
+        for i in range(len(stems)):
+            assert (out/f'{field}_{i:04d}.bin').is_file()
+    return manifest, ids, lengths
+
+def finish_signals(raw, out, pagerank=None, pageviews=None):
+    raw, out = Path(raw), Path(out)
+    manifest, ids, lengths = load_ready(raw, out)
+    n = len(ids)
+    pr = np.zeros(n,dtype=np.float64)
+    pv = np.zeros(n,dtype=np.uint64)
+
     def slot(doc):
-        i=int(np.searchsorted(ids,doc)); return i if i<n and ids[i]==doc else None
+        if not 0 <= doc <= 4294967295:
+            return None
+        i = int(np.searchsorted(ids, np.uint32(doc)))
+        return i if i < n and int(ids[i]) == doc else None
+
+    print("Resuming existing index:", n, "documents", flush=True)
+    print("Processing PageRank", flush=True)
     if pagerank:
         for path in sorted(Path(pagerank).glob('part-*')):
             for line in rows(path):
                 doc,value=line.strip().split(',')[:2]; i=slot(int(doc))
                 if i is not None: pr[i]=float(value)
+    print("PageRank complete:", np.count_nonzero(pr), flush=True)
+    print("Processing PageViews", flush=True)
     if pageviews:
         # Assignment 1 format: English Wikipedia, article ID column 3, views column 5.
         with bz2.open(pageviews,'rt',encoding='utf-8',errors='replace') as f:
