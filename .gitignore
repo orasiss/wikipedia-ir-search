@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+index/
+rawdata/
+pr/
+*.bz2
+*.bin
+*.pkl
+*.npy
+.env
+*credentials*.json
